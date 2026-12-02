@@ -19,24 +19,23 @@ top.exe: main.c $(SRC)
 top-debug.exe: main.c $(SRC)
 	$(CC) $(CFLAGS) $(DEBUG) -o $@ main.c $(LDLIBS)
 
-# tcc's bundled kernel32.def predates GetTickCount64 and friends, so make a
-# complete one from the installed DLL.
-kernel32.def:
-	$(TCC) -impdef kernel32.dll -o $@
+# tcc's bundled kernel32.def predates GetTickCount64 and
+# GlobalMemoryStatusEx, so kernel32x.def adds them.
+TCCLIBS  = -lkernel32 -L. -lkernel32x -ltcc1 -lntdll
 
-top-tcc.exe: main.c $(SRC) kernel32.def
-	$(TCC) -nostdlib -Wl,-e,mainCRTStartup -Wl,-subsystem=console -o $@ main.c -L. -lkernel32 -ltcc1 -lntdll
+top-tcc.exe: main.c $(SRC) kernel32x.def
+	$(TCC) -nostdlib -Wl,-e,mainCRTStartup -Wl,-subsystem=console -o $@ main.c $(TCCLIBS)
 
 top-test.exe: test.c $(SRC)
 	$(CC) $(CFLAGS) $(DEBUG) -o $@ test.c $(LDLIBS)
 
-top-test-tcc.exe: test.c $(SRC) kernel32.def
-	$(TCC) -DDEBUG -nostdlib -Wl,-e,mainCRTStartup -Wl,-subsystem=console -o $@ test.c -L. -lkernel32 -ltcc1 -lntdll
+top-test-tcc.exe: test.c $(SRC) kernel32x.def
+	$(TCC) -DDEBUG -nostdlib -Wl,-e,mainCRTStartup -Wl,-subsystem=console -o $@ test.c $(TCCLIBS)
 
 test: top-test.exe
 	./top-test.exe
 
 clean:
-	rm -f top.exe top-debug.exe top-tcc.exe top-test.exe top-test-tcc.exe kernel32.def
+	rm -f top.exe top-debug.exe top-tcc.exe top-test.exe top-test-tcc.exe
 
 .PHONY: test clean

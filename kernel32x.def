@@ -1,0 +1,6 @@
+; Exports missing from tcc's bundled kernel32.def
+LIBRARY kernel32.dll
+
+EXPORTS
+GetTickCount64
+GlobalMemoryStatusEx

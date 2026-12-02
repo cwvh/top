@@ -1,2 +1,3 @@
 *.exe
 *.def
+!kernel32x.def
