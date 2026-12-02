@@ -19,11 +19,13 @@ build it.
 Needs `gcc` and `make`, such as from [w64devkit][].
 
     make                 # top.exe
-    make top-debug.exe   # debug info, UBSan traps, guard pages
+    make debug           # top-debug.exe: debug info, UBSan traps, guard pages
 
-It also builds with [tcc][], which must be on the PATH:
+It also builds with [tcc][], which must be on the PATH, or give `CC` its path:
 
-    make top-tcc.exe
+    CC=tcc make
+
+The debug and test builds then use tcc's bounds checker instead of UBSan.
 
 ## Usage
 
@@ -80,8 +82,8 @@ right where it happens instead of quietly printing garbage. Killing a process
 is stubbed out, so nothing on your machine is touched.
 
 A failure prints its seed and iteration, and `top-test.exe -s SEED -i ITER -n
-1` replays exactly that case. `make top-test-tcc.exe` builds the same tests
-with tcc.
+1` replays exactly that case. `CC=tcc make test` runs the same tests with
+tcc.
 
 [w64devkit]: https://github.com/skeeto/w64devkit
 [tcc]: https://bellard.org/tcc/

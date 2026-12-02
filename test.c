@@ -2151,7 +2151,7 @@ static Str usage(void) {
     return S(
         "usage: top-test [-s SEED] [-n ITERS] [-i START]\n"
         "  -s SEED   random seed, decimal or 0x hex (default 0x5eed)\n"
-        "  -n ITERS  iterations to run (default 1500)\n"
+        "  -n ITERS  iterations to run (default 600, 100 under tcc -b)\n"
         "  -i START  first iteration number, to replay a failure (default 0)\n"
     );
 }
@@ -2199,7 +2199,12 @@ static i32 run(Arena all) {
     AddVectoredExceptionHandler(1, onfault);
 
     u64 seed  = 0x5eed;
+#ifdef __TCC_BCHECK__
+    // The bounds checker slows the tests about tenfold.
+    u64 iters = 100;
+#else
     u64 iters = 600;
+#endif
     u64 start = 0;
     Args args = getargs(&perm);
     for (i32 i = 1; i < args.argc; i++) {

@@ -26,6 +26,18 @@ typedef __UINTPTR_TYPE__   uptr;
 #define min(a, b)       ((a)<(b) ? (a) : (b))
 #define max(a, b)       ((a)>(b) ? (a) : (b))
 
+#ifdef __TCC_BCHECK__
+// tcc -b links tcc's C runtime, which supplies checked memset and memcpy
+// and starts the checker before calling main. So use those, and have main
+// call our real entry point.
+void *memset(void *, int, uz);
+void *memcpy(void *, void const *, uz);
+#  define mainCRTStartup top_start
+void top_start(void);
+int main(void) {
+    top_start();
+}
+#else
 // GCC may emit calls to these, so define them here rather than import
 // them from msvcrt.dll.
 void *memset(void *dst, int c, uz len) {
@@ -39,6 +51,7 @@ void *memcpy(void *dst, void const *src, uz len) {
     __asm__ volatile ("rep movsb" : "+D"(dst), "+S"(src), "+c"(len) : : "memory");
     return r;
 }
+#endif
 
 
 // Arena
