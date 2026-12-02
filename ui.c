@@ -53,6 +53,7 @@ typedef struct {
     b32 cores;      // one CPU line per core
     i32 units;      // memory units: 0 KiB, 1 MiB, 2 GiB, 3 TiB
     i32 mode;
+    b32 tracking;   // a selection exists and follows its process
     u32 sel_pid;
     i32 sel_idx;    // row of the selection at the last frame
     Buf sel_name;
@@ -587,11 +588,15 @@ static void draw_status(Ui *ui, Frame *f) {
         bcat(&b, str(&ui->filter));
         break;
     case PROMPT_KILL:
-        bcat(&b, S("Kill PID ["));
-        bint(&b, ui->sel_pid);
-        bch(&b, ' ');
-        bcat(&b, str(&ui->sel_name));
-        bcat(&b, S("]: "));
+        bcat(&b, S("Kill PID"));
+        if (ui->sel_pid) {
+            bcat(&b, S(" ["));
+            bint(&b, ui->sel_pid);
+            bch(&b, ' ');
+            bcat(&b, str(&ui->sel_name));
+            bch(&b, ']');
+        }
+        bcat(&b, S(": "));
         bcat(&b, str(&ui->edit));
         break;
     case PROMPT_DELAY:
@@ -622,11 +627,29 @@ static void draw_status(Ui *ui, Frame *f) {
 }
 
 // Move the selection (by pid, else by row index) and copy its name.
-static i32 select_row(Ui *ui, ProcInfo **rows, i32 n) {
+// Returns -1 when nothing is selected. A tracked process that exited
+// (as opposed to being hidden by the filter) drops the selection.
+static i32 select_row(Ui *ui, Snapshot *s, ProcInfo **rows, i32 n) {
+    if (!ui->tracking) {
+        return -1;
+    }
     i32 idx = -1;
     for (i32 i = 0; i<n && idx<0; i++) {
         if (rows[i]->pid == ui->sel_pid) {
             idx = i;
+        }
+    }
+    if (idx<0 && ui->sel_pid) {
+        b32 alive = 0;
+        for (iz i = 0; i<s->nprocs && !alive; i++) {
+            alive = s->procs[i].pid == ui->sel_pid;
+        }
+        if (!alive) {
+            ui->tracking     = 0;
+            ui->sel_pid      = 0;
+            ui->sel_name.len = 0;
+            ui->move         = 0;
+            return -1;
         }
     }
     if (idx < 0) {
@@ -654,17 +677,17 @@ static void draw_main(Ui *ui, Snapshot *s, Frame *f, Arena scratch) {
     iz         count = 0;
     ProcInfo **rows  = buildrows(ui, s, &scratch, &count);
     i32        n     = (i32)count;
-    i32        idx   = select_row(ui, rows, n);
+    i32        idx   = select_row(ui, s, rows, n);
 
     i32 ncores = percore(ui, s, f->height);
     i32 before = 2 + max(ncores, 1) + 2 + 1;  // header, CPU, memory, status
     i32 vis    = max(f->height - before - 1, 0);
 
     ui->page = max(vis, 1);
-    if (idx < ui->scroll) {
+    if (idx>=0 && idx<ui->scroll) {
         ui->scroll = idx;
     }
-    if (vis>0 && idx>=ui->scroll+vis) {
+    if (idx>=0 && vis>0 && idx>=ui->scroll+vis) {
         ui->scroll = idx - vis + 1;
     }
     ui->scroll = max(min(ui->scroll, n - vis), 0);
@@ -714,7 +737,7 @@ static Str helpline(i32 i) {
     case  9: return S("  /              filter by name (Enter keeps, Esc clears)");
     case 10: return S("  k              kill a process (Enter alone: the selected one)");
     case 11: return S("  d              set the refresh delay in seconds");
-    case 12: return S("  Esc            cancel a prompt, or clear the filter");
+    case 12: return S("  Esc            cancel a prompt, clear the filter, or drop the selection");
     case 13: return S("  h ?            this help");
     case 14: return S("  q Ctrl+C       quit");
     case 15: return S("");
@@ -783,17 +806,30 @@ static b32 nav(Ui *ui, i32 key) {
     case KEY_PGUP: d = -ui->page;  break;
     case KEY_PGDN: d = ui->page;   break;
     case KEY_HOME:
-        ui->sel_idx = 0;
-        ui->sel_pid = 0;
-        ui->move    = 0;
+        ui->tracking = 1;
+        ui->sel_idx  = 0;
+        ui->sel_pid  = 0;
+        ui->move     = 0;
         return 1;
     case KEY_END:
-        ui->sel_idx = 0x7fffffff;
-        ui->sel_pid = 0;
-        ui->move    = 0;
+        ui->tracking = 1;
+        ui->sel_idx  = 0x7fffffff;
+        ui->sel_pid  = 0;
+        ui->move     = 0;
         return 1;
     default:
         return 0;
+    }
+    if (!ui->tracking) {
+        if (key==KEY_PGUP || key==KEY_PGDN) {  // scroll the view only
+            ui->scroll = max(min(ui->scroll + d, 1<<20), 0);
+            return 1;
+        }
+        ui->tracking = 1;  // start on the top visible row
+        ui->sel_idx  = max(ui->scroll, 0);
+        ui->sel_pid  = 0;
+        ui->move     = 0;
+        return 1;
     }
     ui->move = max(min(ui->move + d, 1<<20), -(1<<20));
     return 1;
@@ -893,13 +929,25 @@ static i32 handle_key(Ui *ui, i32 key) {
         ui->mode = PROMPT_HELP;
         break;
     case 27:
-        if (!ui->filter.len) {
+        if (ui->filter.len) {
+            ui->filter.len = 0;
+        } else if (ui->tracking) {
+            ui->tracking     = 0;
+            ui->sel_pid      = 0;
+            ui->sel_name.len = 0;
+            ui->move         = 0;
+        } else {
             return 0;
         }
-        ui->filter.len = 0;
         break;
     case '/':
         ui->mode = PROMPT_FILTER;
+        if (!ui->tracking) {
+            ui->tracking = 1;
+            ui->sel_idx  = 0;
+            ui->sel_pid  = 0;
+            ui->move     = 0;
+        }
         break;
     case 'k':
         ui->mode     = PROMPT_KILL;

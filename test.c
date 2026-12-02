@@ -741,6 +741,9 @@ static iz genkeys(u64 *r, i32 *k, iz max) {
             for (i64 i = rrange(r, 2, 12); i > 0; i--) {
                 k[n++] = key;
             }
+            if (chance(r, 30)) {
+                k[n++] = 27;
+            }
         } else {
             static i32 const sorts[] = {'P', 'M', 'T', 'N', '<', '>', 'R'};
             for (i64 i = rrange(r, 1, 4); i > 0; i--) {
@@ -919,8 +922,8 @@ static u64 uihash(Ui *ui) {
     u64 h = 1469598103934665603ULL;
     i64 v[] = {
         ui->delay_ms, ui->sort, ui->reverse, ui->irix, ui->cores, ui->units,
-        ui->mode, ui->sel_pid, ui->sel_idx, ui->scroll, ui->move, ui->page,
-        ui->sel_name.len, ui->filter.len, ui->edit.len, ui->status.len,
+        ui->mode, ui->tracking, ui->sel_pid, ui->sel_idx, ui->scroll, ui->move,
+        ui->page, ui->sel_name.len, ui->filter.len, ui->edit.len, ui->status.len,
     };
     for (iz i = 0; i < countof(v); i++) {
         h = (h ^ (u64)v[i]) * 1099511628211ULL;
@@ -987,6 +990,15 @@ static void check_selection(Ui *ui, Snapshot *s) {
     iz n = refcount(ui, s);
     if (ui->move != 0) {
         fail(c, "move not consumed by render", ui->move, 0);
+    }
+    if (!ui->tracking) {
+        if (ui->sel_pid != 0) {
+            fail(c, "sel_pid set while not tracking", ui->sel_pid, 0);
+        }
+        if (ui->sel_name.len != 0) {
+            fail(c, "sel_name set while not tracking", ui->sel_name.len, 0);
+        }
+        return;
     }
     if (ui->sel_idx >= max(n, (iz)1)) {
         fail(c, "sel_idx past the last row", ui->sel_idx, n);
@@ -1169,9 +1181,23 @@ static Str captured(void) {
     return (Str){capt.buf, capt.len};
 }
 
+// How many rows are painted as the selection.
+static iz highlights(Str f) {
+    Str hl = S("[30;46m");
+    iz  n  = 0;
+    for (iz i = 0; i+hl.len <= f.len; i++) {
+        n += equals((Str){f.data+i, hl.len}, hl);
+    }
+    return n;
+}
+
 static void render(World *w, Ui *ui, Snapshot *s, i32 width, i32 height, b32 idem) {
     ctx.phase = "render";
     settle(w);
+    b32 wastracked = ui->tracking && ui->sel_pid!=0 && ui->mode!=PROMPT_HELP;
+    for (iz i = 0; i < s->nprocs && wastracked; i++) {
+        wastracked = s->procs[i].pid != ui->sel_pid;  // true: it exited
+    }
     ui_render(ui, s, w->out, width, height, w->scratch);
     flush(w->out);
     if (w->out->err) {
@@ -1182,6 +1208,16 @@ static void render(World *w, Ui *ui, Snapshot *s, i32 width, i32 height, b32 ide
     check_ui(ui);
     if (ui->mode != PROMPT_HELP) {
         check_selection(ui, s);
+        iz hl = highlights(f);
+        if (!ui->tracking && hl) {
+            fail("render", "highlight while not tracking", hl, 0);
+        }
+        if (hl > 1) {
+            fail("render", "more than one highlighted row", hl, 1);
+        }
+    }
+    if (wastracked && ui->tracking) {
+        fail("render", "still tracking a process that exited", ui->sel_pid, 0);
     }
     w->frames++;
 
@@ -1238,6 +1274,8 @@ static void feed(World *w, Ui *ui, i32 key) {
 
     i32 mode    = ui->mode;
     u32 selpid  = ui->sel_pid;
+    b32 track   = ui->tracking;
+    iz  hadflt  = ui->filter.len;
     i32 delay   = ui->delay_ms;
     u8  in[MAXIN];
     iz  inlen   = ui->edit.len;
@@ -1249,6 +1287,21 @@ static void feed(World *w, Ui *ui, i32 key) {
 
     i32 res = ui_key(ui, key);
     check_ui(ui);
+
+    if (mode==PROMPT_NONE && key==27) {
+        if (hadflt && (ui->filter.len || ui->tracking!=track)) {
+            fail("esc", "Esc did not just clear the filter", ui->filter.len, ui->tracking);
+        }
+        if (!hadflt && ui->tracking) {
+            fail("esc", "Esc left the selection on", ui->tracking, 0);
+        }
+    }
+    if (mode==PROMPT_FILTER && key==27 && ui->tracking!=track) {
+        fail("esc", "Esc in the filter prompt changed tracking", ui->tracking, track);
+    }
+    if (mode==PROMPT_NONE && key=='/' && !ui->tracking) {
+        fail("filter", "/ did not start tracking", 0, 0);
+    }
 
     b32 wantquit = key==3 || (key=='q' && mode==PROMPT_NONE);
     if (wantquit != !!(res & UI_QUIT)) {
@@ -1367,7 +1420,8 @@ static void iteration(World *w, u64 seed, i64 iter) {
             if (unique && ui->mode==PROMPT_NONE) {  // selection model
                 render(w, ui, s, width, height, 0);
                 i64 n    = refcount(ui, s);
-                i64 idx  = ui->sel_idx;
+                b32 on   = ui->tracking;
+                i64 idx  = on ? ui->sel_idx : ui->scroll;
                 i64 page = ui->page;
                 i32 key  = navkeys[rnd(r, 8)];  // all but DELETE
                 i64 want = idx;
@@ -1380,8 +1434,27 @@ static void iteration(World *w, u64 seed, i64 iter) {
                 case KEY_END:  want = n - 1; break;
                 }
                 want = max((i64)0, min(want, n - 1));
+                b32 wanton = 1;
+                if (!on && (key==KEY_PGUP || key==KEY_PGDN)) {
+                    wanton = 0;
+                } else if (!on && (key==KEY_UP || key==KEY_DOWN)) {
+                    want = max((i64)0, min(idx, n - 1));  // no move
+                }
                 feed(w, ui, key);
                 render(w, ui, s, width, height, 0);
+                if (!wanton) {
+                    if (ui->tracking) {
+                        fail("navigation", "PgUp/PgDn turned tracking on", key, 0);
+                    }
+                    continue;
+                }
+                b32 moves = key==KEY_UP || key==KEY_DOWN || key==KEY_HOME || key==KEY_END;
+                if (moves && !ui->tracking) {
+                    fail("navigation", "navigation did not turn tracking on", key, 0);
+                }
+                if (!moves && ui->tracking != on) {
+                    fail("navigation", "tracking changed without a move key", key, on);
+                }
                 if (ui->sel_idx != want && (key==KEY_UP || key==KEY_DOWN || key==KEY_PGUP ||
                                             key==KEY_PGDN || key==KEY_HOME || key==KEY_END)) {
                     fail("navigation", "selection moved to the wrong row", ui->sel_idx, want);

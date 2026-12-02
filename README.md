@@ -33,11 +33,12 @@ It also builds with [tcc][], which must be on the PATH:
       -n N     batch mode: exit after N snapshots (default: run forever)
       -h       print this message
 
-Interactive keys: arrows, PgUp, PgDn, Home and End move the selection.  `P` `M`
-`T` `N` sort by CPU, memory, time and PID; `<` `>` move the sort column and `R`
-reverses it. `/` filters by name, `k` kills a process, `d` sets the delay, `1`
-toggles per-CPU lines, `I` toggles Irix mode, `E` cycles memory units, `h`
-shows help, `q` quits.
+Interactive keys: nothing is selected at startup. Arrows, Home and End (or `/`)
+start a selection that follows its process; PgUp and PgDn scroll. Esc clears
+the filter, then the selection. `P` `M` `T` `N` sort by CPU, memory, time and
+PID; `<` `>` move the sort column and `R` reverses it. `/` filters by name, `k`
+kills a process, `d` sets the delay, `1` toggles per-CPU lines, `I` toggles
+Irix mode, `E` cycles memory units, `h` shows help, `q` quits.
 
 ![help screen](screenshots/help.webp)
 
